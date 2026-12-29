@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="uz">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UzInsta</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f6fa;color:#171721;font:16px system-ui}
+header{background:white;border-bottom:1px solid #ddd;padding:16px;position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;z-index:2}
+h1{margin:0;color:#b22c83;font-size:27px}
+main{max-width:540px;margin:auto;padding:16px 12px 90px}
+button,input,textarea{font:inherit}
+button{border:0;border-radius:12px;padding:10px 15px;cursor:pointer;background:#a52b83;color:white}
+input,textarea{width:100%;padding:12px;border:1px solid #bbb;border-radius:10px;margin:6px 0;background:white;color:#222}
+article,section{background:white;border:1px solid #e2e2e8;border-radius:16px;padding:14px;margin-bottom:14px}
+article img,article video{width:100%;max-height:520px;object-fit:contain;background:#111;border-radius:10px;margin:10px 0}
+nav{position:fixed;bottom:0;left:0;right:0;background:white;border-top:1px solid #ddd;display:flex;justify-content:space-around;padding:10px;z-index:2}
+nav button,.plain{background:transparent;color:inherit;padding:8px}
+h2{margin:0 0 12px}
+[hidden]{display:none!important}
+</style>
+
+<header>
+<h1>UzInsta</h1>
+<button class="plain" id="profileBtn">Profil</button>
+</header>
+
+<main>
+<section id="compose" hidden>
+<h2>Yangi post</h2>
+<input id="media" type="file" accept="image/*,video/*">
+<textarea id="caption" placeholder="Izoh yozing"></textarea>
+<button id="publish">Joylash</button>
+</section>
+
+<section id="profile" hidden>
+<h2>Profil</h2>
+<input id="nick" placeholder="Nickname">
+<textarea id="bio" placeholder="O‘zingiz haqingizda"></textarea>
+<button id="saveProfile">Saqlash</button>
+</section>
+
+<input id="search" placeholder="Postlarni qidirish…">
+<div id="feed"></div>
+</main>
+
+<nav>
+<button id="home">⌂ Bosh sahifa</button>
+<button id="add">＋ Post</button>
+<button id="me">♙ Profil</button>
+</nav>
+
+<script>
+const $=id=>document.getElementById(id);
+let db,posts=[],urls=[];
+let profile=JSON.parse(
+localStorage.getItem('uzprofile')||
+'{"nick":"Foydalanuvchi","bio":""}'
+);
+
+const req=indexedDB.open('uzinsta',1);
+req.onupgradeneeded=()=>
+req.result.createObjectStore('posts',{keyPath:'id'});
+req.onsuccess=()=>{db=req.result;load()};
+req.onerror=()=>alert('Saqlash ochilmadi');
+
+function store(p){
+return new Promise((resolve,reject)=>{
+let t=db.transaction('posts','readwrite');
+t.objectStore('posts').put(p);
+t.oncomplete=resolve;
+t.onerror=()=>reject(t.error);
+});
+}
+
+function load(){
+let r=db.transaction('posts').objectStore('posts').getAll();
+r.onsuccess=()=>{
+posts=r.result.sort((a,b)=>b.id-a.id);
+render();
+};
+}
+
+function show(which){
+$('compose').hidden=which!=='compose';
+$('profile').hidden=which!=='profile';
+if(which==='profile'){
+$('nick').value=profile.nick;
+$('bio').value=profile.bio;
+}
+window.scrollTo(0,0);
+}
+
+$('home').onclick=()=>show('home');
+$('add').onclick=()=>show('compose');
+$('me').onclick=$('profileBtn').onclick=()=>show('profile');
+
+$('saveProfile').onclick=()=>{
+let n=$('nick').value.trim();
+if(n.length<3)return alert('Nickname kamida 3 belgi bo‘lsin');
+profile={nick:n,bio:$('bio').value};
+localStorage.setItem('uzprofile',JSON.stringify(profile));
+show('home');
+};
+
+$('publish').onclick=async()=>{
+if(!db)return alert('Biroz kuting');
+let f=$('media').files[0];
+if(!f)return alert('Rasm yoki video tanlang');
+if(!/^(image|video)\//.test(f.type))
+return alert('Faqat rasm yoki video');
+
+let p={
+id:Date.now(),
+nick:profile.nick,
+caption:$('caption').value,
+file:f,
+type:f.type,
+liked:false,
+comments:[]
+};
+
+try{
+await store(p);
+$('media').value='';
+$('caption').value='';
+show('home');
+load();
+}catch(e){
+alert('Saqlashda xatolik');
+}
+};
+
+function el(tag,txt){
+let e=document.createElement(tag);
+if(txt!==undefined)e.textContent=txt;
+return e;
+}
+
+function render(){
+urls.forEach(u=>URL.revokeObjectURL(u));
+urls=[];
+let feed=$('feed');
+feed.replaceChildren();
+let q=$('search').value.toLowerCase();
+
+let list=posts.filter(p=>
+(p.nick+' '+p.caption).toLowerCase().includes(q)
+);
+
+if(!list.length)
+feed.append(el('p','Hozircha post yo‘q.'));
+
+for(let p of list){
+let a=el('article');
+a.append(el('strong',p.nick));
+
+let m=el(p.type.startsWith('video')?'video':'img');
+let u=URL.createObjectURL(p.file);
+urls.push(u);
+m.src=u;
+
+if(m.tagName==='VIDEO'){
+m.controls=true;
+m.playsInline=true;
+}else m.alt='Post rasmi';
+
+a.append(m,el('p',p.caption));
+
+let like=el('button',p.liked?'♥ Yoqdi':'♡ Layk');
+like.onclick=async()=>{
+p.liked=!p.liked;
+await store(p);
+render();
+};
+a.append(like);
+
+for(let c of p.comments)a.append(el('p',c));
+
+let input=el('input');
+input.placeholder='Izoh yozing';
+
+let send=el('button','Izoh yuborish');
+send.onclick=async()=>{
+if(!input.value.trim())return;
+p.comments.push(input.value.trim());
+await store(p);
+render();
+};
+
+a.append(input,send);
+feed.append(a);
+}
+}
+
+$('search').oninput=render;
+</script>
+</html>
